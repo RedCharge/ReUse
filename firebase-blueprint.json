@@ -1,0 +1,391 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Publicly visible marketplace profile without PII",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "neighborhood": { "type": "string", "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "role": { "type": "string", "enum": ["user", "admin", "suspended"] },
+        "verified": { "type": "boolean" },
+        "ratingAvg": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "completedExchanges": { "type": "number" },
+        "activeListingsCount": { "type": "number" },
+        "responseRate": { "type": "number" },
+        "showOnlineStatus": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "memberSince": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "city", "role", "memberSince", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private user PII and notification/privacy preferences",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "notificationPrefs": { "type": "object" },
+        "privacyPrefs": { "type": "object" },
+        "rescueDelayDays": { "type": "number" },
+        "blockedUserIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "Listing": {
+      "title": "Listing",
+      "description": "Marketplace product listing (sale, free ReUse Drop, or bundle deal)",
+      "type": "object",
+      "properties": {
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sellerPhoto": { "type": "string", "maxLength": 500 },
+        "sellerRating": { "type": "number" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 4, "maxLength": 2000 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "keywords": { "type": "array" },
+        "listingType": { "type": "string", "enum": ["sell", "free", "bundle"] },
+        "price": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "negotiable": { "type": "boolean" },
+        "condition": { "type": "string", "enum": ["Brand new", "Like new", "Good", "Fair", "For parts / repair"] },
+        "conditionReport": { "type": "object" },
+        "images": { "type": "array" },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "neighborhood": { "type": "string", "maxLength": 80 },
+        "deliveryOptions": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "reserved", "sold", "collected", "unavailable"] },
+        "moderationStatus": { "type": "string", "enum": ["approved", "flagged", "removed"] },
+        "bundleItems": { "type": "array" },
+        "bundleSavings": { "type": "number" },
+        "viewsCount": { "type": "number" },
+        "favoritesCount": { "type": "number" },
+        "rescueDismissed": { "type": "boolean" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerId", "sellerName", "title", "description", "category", "listingType", "price", "condition", "images", "city", "status", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "WantedRequest": {
+      "title": "WantedRequest",
+      "description": "Buyer Wanted request matched automatically against listings",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "buyerPhoto": { "type": "string", "maxLength": 500 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 4, "maxLength": 1500 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "keywords": { "type": "array" },
+        "maxBudget": { "type": "number" },
+        "preferredCondition": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "neighborhood": { "type": "string", "maxLength": 80 },
+        "referenceImage": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "fulfilled", "closed"] },
+        "responseCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerId", "buyerName", "title", "description", "category", "maxBudget", "city", "status", "createdAt", "updatedAt"]
+    },
+    "WantedResponse": {
+      "title": "WantedResponse",
+      "description": "Seller offering an existing listing in response to a Wanted request",
+      "type": "object",
+      "properties": {
+        "wantedId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "listingPrice": { "type": "number" },
+        "listingImage": { "type": "string", "maxLength": 500 },
+        "message": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["wantedId", "buyerId", "sellerId", "sellerName", "listingId", "listingTitle", "listingPrice", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Buyer-seller chat thread anchored to a listing or wanted request",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array" },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "maxLength": 80 },
+        "buyerPhoto": { "type": "string", "maxLength": 500 },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "maxLength": 80 },
+        "sellerPhoto": { "type": "string", "maxLength": 500 },
+        "listingId": { "type": "string", "maxLength": 128 },
+        "listingTitle": { "type": "string", "maxLength": 120 },
+        "listingImage": { "type": "string", "maxLength": 500 },
+        "listingPrice": { "type": "number" },
+        "listingType": { "type": "string", "maxLength": 20 },
+        "lastMessageText": { "type": "string", "maxLength": 500 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadFor": { "type": "string", "maxLength": 128 },
+        "blockedBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "buyerId", "sellerId", "lastMessageText", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a conversation subcollection",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "type": { "type": "string", "enum": ["text", "image", "offer", "listing_share", "safe_meet", "system"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "offerAmount": { "type": "number" },
+        "sharedListingId": { "type": "string", "maxLength": 128 },
+        "sharedListingTitle": { "type": "string", "maxLength": 120 },
+        "safeMeetLocation": { "type": "string", "maxLength": 160 },
+        "safeMeetTime": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "type", "text", "createdAt"]
+    },
+    "Favourite": {
+      "title": "Favourite",
+      "description": "Saved listing watchlist entry for price drop alerts",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "maxLength": 120 },
+        "listingPrice": { "type": "number" },
+        "listingImage": { "type": "string", "maxLength": 500 },
+        "notifyPriceDrop": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "listingId", "createdAt"]
+    },
+    "SavedSearch": {
+      "title": "SavedSearch",
+      "description": "Saved Explore query filters",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "query": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "city": { "type": "string", "maxLength": 80 },
+        "maxPrice": { "type": "number" },
+        "condition": { "type": "string", "maxLength": 40 },
+        "listingType": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app user notification for matches, offers, messages, and price drops",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["message", "wanted_match", "listing_match", "price_drop", "offer", "listing_status", "meeting_reminder", "exchange_confirmed", "review", "rescue"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "linkType": { "type": "string", "maxLength": 40 },
+        "linkId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "actorId", "type", "title", "body", "read", "createdAt"]
+    },
+    "Offer": {
+      "title": "Offer",
+      "description": "Buyer price offer on a listing",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "maxLength": 120 },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "maxLength": 80 },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "message": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "countered", "withdrawn"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "buyerId", "sellerId", "amount", "status", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Safe Meet exchange and handover confirmation record",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "maxLength": 120 },
+        "listingImage": { "type": "string", "maxLength": 500 },
+        "listingType": { "type": "string", "enum": ["sell", "free", "bundle"] },
+        "price": { "type": "number" },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "maxLength": 80 },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "maxLength": 80 },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "meetingLocation": { "type": "string", "maxLength": 160 },
+        "meetingArea": { "type": "string", "maxLength": 120 },
+        "meetingTime": { "type": "string", "maxLength": 80 },
+        "handoverCode": { "type": "string", "minLength": 4, "maxLength": 12 },
+        "buyerConfirmed": { "type": "boolean" },
+        "sellerConfirmed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending_meet", "completed", "cancelled"] },
+        "buyerReviewed": { "type": "boolean" },
+        "sellerReviewed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "listingTitle", "listingType", "price", "buyerId", "sellerId", "handoverCode", "buyerConfirmed", "sellerConfirmed", "status", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Completed exchange rating and review (unique per transaction and reviewer)",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reviewerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reviewerName": { "type": "string", "maxLength": 80 },
+        "revieweeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["buyer_to_seller", "seller_to_buyer"] },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 2, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transactionId", "reviewerId", "revieweeId", "role", "rating", "comment", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Trust and moderation report for suspicious listings or users",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["listing", "user"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetTitle": { "type": "string", "maxLength": 140 },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved", "dismissed"] },
+        "adminNotes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "ItemHistory": {
+      "title": "ItemHistory",
+      "description": "ReUse Passport anonymized item provenance event",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "enum": ["listed", "price_change", "condition_update", "status_change", "ownership_transfer"] },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "previousPrice": { "type": "number" },
+        "newPrice": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "actorId", "eventType", "summary", "createdAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Admin-managed marketplace product category",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 60, "pattern": "^[a-z0-9\\-]+$" },
+        "icon": { "type": "string", "maxLength": 40 },
+        "enabled": { "type": "boolean" },
+        "sortOrder": { "type": "number" }
+      },
+      "required": ["name", "slug", "enabled", "sortOrder"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public user profiles (zero PII)"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private PII and user notification/privacy preferences"
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/Listing" },
+      "description": "Marketplace listings (sale, free ReUse Drop, bundle deals)"
+    },
+    "/wantedRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/WantedRequest" },
+      "description": "Buyer Wanted requests"
+    },
+    "/wantedResponses/{responseId}": {
+      "schema": { "$ref": "#/entities/WantedResponse" },
+      "description": "Seller listing responses to Wanted requests"
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Buyer-seller messaging threads"
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a conversation"
+    },
+    "/favourites/{favId}": {
+      "schema": { "$ref": "#/entities/Favourite" },
+      "description": "User saved favourites and price-drop alert watchlists"
+    },
+    "/savedSearches/{searchId}": {
+      "schema": { "$ref": "#/entities/SavedSearch" },
+      "description": "User saved Explore searches"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app notifications"
+    },
+    "/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/Offer" },
+      "description": "Price negotiation offers"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Safe Meet and handover exchange records"
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Verified transaction reviews"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Moderation reports for listings and users"
+    },
+    "/itemHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/ItemHistory" },
+      "description": "Anonymized ReUse Passport history milestones"
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Admin-managed categories"
+    }
+  }
+}

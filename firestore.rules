@@ -1,0 +1,620 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'password'
+      );
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email_verified == true && (
+        request.auth.token.email == 'Kwameadjei6780@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isNotSuspended() {
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'suspended';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'city', 'role', 'memberSince', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'city', 'neighborhood', 'bio',
+          'role', 'verified', 'ratingAvg', 'ratingCount', 'completedExchanges',
+          'activeListingsCount', 'responseRate', 'showOnlineStatus', 'lastSeenAt',
+          'memberSince', 'updatedAt'
+        ])
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 200000))
+        && (!('neighborhood' in data) || (data.neighborhood is string && data.neighborhood.size() <= 80))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 400))
+        && data.role in ['user', 'admin', 'suspended']
+        && (!('verified' in data) || data.verified is bool)
+        && (!('ratingAvg' in data) || (data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5))
+        && (!('ratingCount' in data) || (data.ratingCount is number && data.ratingCount >= 0))
+        && (!('completedExchanges' in data) || (data.completedExchanges is number && data.completedExchanges >= 0))
+        && (!('activeListingsCount' in data) || (data.activeListingsCount is number && data.activeListingsCount >= 0))
+        && (!('responseRate' in data) || (data.responseRate is number && data.responseRate >= 0 && data.responseRate <= 100))
+        && (!('showOnlineStatus' in data) || data.showOnlineStatus is bool)
+        && data.memberSince is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'notificationPrefs', 'privacyPrefs', 'rescueDelayDays', 'blockedUserIds', 'updatedAt'])
+        && data.uid == userId
+        && data.email is string && data.email.size() <= 160
+        && (!('notificationPrefs' in data) || data.notificationPrefs is map)
+        && (!('privacyPrefs' in data) || data.privacyPrefs is map)
+        && (!('rescueDelayDays' in data) || (data.rescueDelayDays is number && data.rescueDelayDays >= 1 && data.rescueDelayDays <= 90))
+        && (!('blockedUserIds' in data) || (data.blockedUserIds is list && data.blockedUserIds.size() <= 100 && (data.blockedUserIds.size() == 0 || data.blockedUserIds[0] is string)))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidListing(data) {
+      return data.keys().hasAll([
+          'sellerId', 'sellerName', 'title', 'description', 'category',
+          'listingType', 'price', 'condition', 'images', 'city',
+          'status', 'moderationStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sellerId', 'sellerName', 'sellerPhoto', 'sellerRating',
+          'title', 'description', 'category', 'keywords', 'listingType',
+          'price', 'originalPrice', 'negotiable', 'condition', 'conditionReport',
+          'images', 'city', 'neighborhood', 'deliveryOptions', 'status',
+          'moderationStatus', 'bundleItems', 'bundleSavings', 'viewsCount',
+          'favoritesCount', 'rescueDismissed', 'isDemo', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.sellerId)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80
+        && (!('sellerPhoto' in data) || (data.sellerPhoto is string && data.sellerPhoto.size() <= 200000))
+        && (!('sellerRating' in data) || (data.sellerRating is number && data.sellerRating >= 0 && data.sellerRating <= 5))
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.description is string && data.description.size() >= 4 && data.description.size() <= 2000
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+        && (!('keywords' in data) || (data.keywords is list && data.keywords.size() <= 15 && (data.keywords.size() == 0 || data.keywords[0] is string)))
+        && data.listingType in ['sell', 'free', 'bundle']
+        && data.price is number && data.price >= 0 && data.price <= 1000000
+        && (data.listingType != 'free' || data.price == 0)
+        && (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0))
+        && (!('negotiable' in data) || data.negotiable is bool)
+        && data.condition in ['Brand new', 'Like new', 'Good', 'Fair', 'For parts / repair']
+        && (!('conditionReport' in data) || data.conditionReport is map)
+        && data.images is list && data.images.size() >= 1 && data.images.size() <= 6 && data.images[0] is string && data.images[0].size() <= 200000
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && (!('neighborhood' in data) || (data.neighborhood is string && data.neighborhood.size() <= 80))
+        && (!('deliveryOptions' in data) || (data.deliveryOptions is list && data.deliveryOptions.size() <= 4 && (data.deliveryOptions.size() == 0 || data.deliveryOptions[0] is string)))
+        && data.status in ['active', 'reserved', 'sold', 'collected', 'unavailable']
+        && data.moderationStatus in ['approved', 'flagged', 'removed']
+        && (!('bundleItems' in data) || (data.bundleItems is list && data.bundleItems.size() <= 10))
+        && (!('bundleSavings' in data) || (data.bundleSavings is number && data.bundleSavings >= 0))
+        && (!('viewsCount' in data) || (data.viewsCount is number && data.viewsCount >= 0))
+        && (!('favoritesCount' in data) || (data.favoritesCount is number && data.favoritesCount >= 0))
+        && (!('rescueDismissed' in data) || data.rescueDismissed is bool)
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWantedRequest(data) {
+      return data.keys().hasAll(['buyerId', 'buyerName', 'title', 'description', 'category', 'maxBudget', 'city', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'buyerId', 'buyerName', 'buyerPhoto', 'title', 'description',
+          'category', 'keywords', 'maxBudget', 'preferredCondition',
+          'city', 'neighborhood', 'referenceImage', 'status', 'responseCount',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80
+        && (!('buyerPhoto' in data) || (data.buyerPhoto is string && data.buyerPhoto.size() <= 200000))
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.description is string && data.description.size() >= 4 && data.description.size() <= 1500
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+        && (!('keywords' in data) || (data.keywords is list && data.keywords.size() <= 15 && (data.keywords.size() == 0 || data.keywords[0] is string)))
+        && data.maxBudget is number && data.maxBudget >= 0 && data.maxBudget <= 1000000
+        && (!('preferredCondition' in data) || (data.preferredCondition is string && data.preferredCondition.size() <= 40))
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && (!('neighborhood' in data) || (data.neighborhood is string && data.neighborhood.size() <= 80))
+        && (!('referenceImage' in data) || (data.referenceImage is string && data.referenceImage.size() <= 200000))
+        && data.status in ['open', 'fulfilled', 'closed']
+        && (!('responseCount' in data) || (data.responseCount is number && data.responseCount >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWantedResponse(data) {
+      return data.keys().hasAll(['wantedId', 'buyerId', 'sellerId', 'sellerName', 'listingId', 'listingTitle', 'listingPrice', 'createdAt'])
+        && data.keys().hasOnly(['wantedId', 'buyerId', 'sellerId', 'sellerName', 'listingId', 'listingTitle', 'listingPrice', 'listingImage', 'message', 'createdAt'])
+        && isValidId(data.wantedId)
+        && isValidId(data.buyerId)
+        && isValidId(data.sellerId)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 1 && data.listingTitle.size() <= 120
+        && data.listingPrice is number && data.listingPrice >= 0
+        && (!('listingImage' in data) || (data.listingImage is string && data.listingImage.size() <= 200000))
+        && (!('message' in data) || (data.message is string && data.message.size() <= 600))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll(['participantIds', 'buyerId', 'sellerId', 'lastMessageText', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'participantIds', 'buyerId', 'buyerName', 'buyerPhoto',
+          'sellerId', 'sellerName', 'sellerPhoto', 'listingId',
+          'listingTitle', 'listingImage', 'listingPrice', 'listingType',
+          'lastMessageText', 'lastMessageAt', 'unreadFor', 'blockedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.participantIds is list && data.participantIds.size() == 2
+        && data.participantIds[0] is string && data.participantIds[1] is string
+        && data.buyerId in data.participantIds && data.sellerId in data.participantIds
+        && data.lastMessageText is string && data.lastMessageText.size() <= 500
+        && (!('blockedBy' in data) || (data.blockedBy is list && data.blockedBy.size() <= 2))
+        && (!('unreadFor' in data) || (data.unreadFor is string && data.unreadFor.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['senderId', 'type', 'text', 'createdAt'])
+        && data.keys().hasOnly([
+          'senderId', 'senderName', 'type', 'text', 'imageUrl',
+          'offerAmount', 'sharedListingId', 'sharedListingTitle',
+          'safeMeetLocation', 'safeMeetTime', 'createdAt'
+        ])
+        && isValidId(data.senderId)
+        && data.type in ['text', 'image', 'offer', 'listing_share', 'safe_meet', 'system']
+        && data.text is string && data.text.size() <= 2000
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 200000))
+        && (!('offerAmount' in data) || (data.offerAmount is number && data.offerAmount >= 0))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFavourite(data) {
+      return data.keys().hasAll(['userId', 'listingId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'listingId', 'listingTitle', 'listingPrice', 'listingImage', 'notifyPriceDrop', 'createdAt'])
+        && isValidId(data.userId)
+        && isValidId(data.listingId)
+        && (!('listingTitle' in data) || (data.listingTitle is string && data.listingTitle.size() <= 120))
+        && (!('listingPrice' in data) || (data.listingPrice is number && data.listingPrice >= 0))
+        && (!('listingImage' in data) || (data.listingImage is string && data.listingImage.size() <= 200000))
+        && (!('notifyPriceDrop' in data) || data.notifyPriceDrop is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedSearch(data) {
+      return data.keys().hasAll(['userId', 'label', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'label', 'query', 'category', 'city', 'maxPrice', 'condition', 'listingType', 'createdAt'])
+        && isValidId(data.userId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 100
+        && (!('query' in data) || (data.query is string && data.query.size() <= 120))
+        && (!('category' in data) || (data.category is string && data.category.size() <= 60))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('maxPrice' in data) || (data.maxPrice is number && data.maxPrice >= 0))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'actorId', 'type', 'title', 'body', 'read', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'actorId', 'type', 'title', 'body', 'linkType', 'linkId', 'read', 'createdAt'])
+        && isValidId(data.userId)
+        && isValidId(data.actorId)
+        && data.type in ['message', 'wanted_match', 'listing_match', 'price_drop', 'offer', 'listing_status', 'meeting_reminder', 'exchange_confirmed', 'review', 'rescue']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 400
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOffer(data) {
+      return data.keys().hasAll(['listingId', 'buyerId', 'sellerId', 'amount', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'amount', 'message', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.listingId)
+        && isValidId(data.buyerId)
+        && isValidId(data.sellerId)
+        && data.amount is number && data.amount >= 0
+        && (!('message' in data) || (data.message is string && data.message.size() <= 500))
+        && data.status in ['pending', 'accepted', 'declined', 'countered', 'withdrawn']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['listingId', 'listingTitle', 'listingType', 'price', 'buyerId', 'sellerId', 'handoverCode', 'buyerConfirmed', 'sellerConfirmed', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'listingId', 'listingTitle', 'listingImage', 'listingType', 'price',
+          'buyerId', 'buyerName', 'sellerId', 'sellerName', 'conversationId',
+          'meetingLocation', 'meetingArea', 'meetingTime', 'handoverCode',
+          'buyerConfirmed', 'sellerConfirmed', 'status', 'buyerReviewed',
+          'sellerReviewed', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() <= 120
+        && data.listingType in ['sell', 'free', 'bundle']
+        && data.price is number && data.price >= 0
+        && isValidId(data.buyerId)
+        && isValidId(data.sellerId)
+        && data.handoverCode is string && data.handoverCode.size() >= 4 && data.handoverCode.size() <= 12
+        && data.buyerConfirmed is bool
+        && data.sellerConfirmed is bool
+        && data.status in ['pending_meet', 'completed', 'cancelled']
+        && (!('meetingLocation' in data) || (data.meetingLocation is string && data.meetingLocation.size() <= 160))
+        && (!('meetingTime' in data) || (data.meetingTime is string && data.meetingTime.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['transactionId', 'reviewerId', 'revieweeId', 'role', 'rating', 'comment', 'createdAt'])
+        && data.keys().hasOnly(['transactionId', 'reviewerId', 'reviewerName', 'revieweeId', 'role', 'rating', 'comment', 'createdAt'])
+        && isValidId(data.transactionId)
+        && isValidId(data.reviewerId)
+        && isValidId(data.revieweeId)
+        && data.role in ['buyer_to_seller', 'seller_to_buyer']
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 2 && data.comment.size() <= 800
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['reporterId', 'targetType', 'targetId', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['reporterId', 'targetType', 'targetId', 'targetTitle', 'reason', 'details', 'status', 'adminNotes', 'createdAt', 'updatedAt'])
+        && isValidId(data.reporterId)
+        && data.targetType in ['listing', 'user']
+        && isValidId(data.targetId)
+        && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 120
+        && (!('details' in data) || (data.details is string && data.details.size() <= 1000))
+        && data.status in ['open', 'reviewed', 'resolved', 'dismissed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidItemHistory(data) {
+      return data.keys().hasAll(['listingId', 'actorId', 'eventType', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['listingId', 'actorId', 'eventType', 'summary', 'previousPrice', 'newPrice', 'createdAt'])
+        && isValidId(data.listingId)
+        && isValidId(data.actorId)
+        && data.eventType in ['listed', 'price_change', 'condition_update', 'status_change', 'ownership_transfer']
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'enabled', 'sortOrder'])
+        && data.keys().hasOnly(['name', 'slug', 'icon', 'enabled', 'sortOrder'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+        && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.enabled is bool
+        && data.sortOrder is number;
+    }
+
+    // --- Collections ---
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
+      allow list, write: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if isAdmin() || existing().role != 'suspended';
+      allow create: if isValidId(userId) && isVerifiedUser() && request.auth.uid == userId
+        && isValidUserPublic(incoming(), userId)
+        && incoming().role == 'user'
+        && (!('verified' in incoming()) || incoming().verified == false)
+        && incoming().memberSince == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerifiedUser() && isValidUserPublic(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().memberSince == existing().memberSince
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && (!('verified' in incoming()) || incoming().verified == existing().get('verified', false))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'city', 'neighborhood', 'bio', 'showOnlineStatus', 'lastSeenAt', 'activeListingsCount', 'updatedAt'])
+          ) ||
+          (
+            isNotSuspended()
+            && incoming().get('completedExchanges', 0) <= existing().get('completedExchanges', 0) + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ratingAvg', 'ratingCount', 'completedExchanges', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+        allow create: if isValidId(userId) && isValidId(docId) && isSignedIn() && request.auth.uid == userId
+          && isValidUserPrivate(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && isSignedIn() && (request.auth.uid == userId || isAdmin())
+          && isValidUserPrivate(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    match /listings/{listingId} {
+      allow get: if isValidId(listingId) && (
+        existing().moderationStatus == 'approved' ||
+        (isSignedIn() && (existing().sellerId == request.auth.uid || isAdmin()))
+      );
+      allow list: if existing().moderationStatus == 'approved' ||
+        (isSignedIn() && (existing().sellerId == request.auth.uid || isAdmin()));
+      allow create: if isValidId(listingId) && isVerifiedUser() && isNotSuspended()
+        && isValidListing(incoming())
+        && incoming().sellerId == request.auth.uid
+        && incoming().moderationStatus == 'approved'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(listingId) && isVerifiedUser() && isValidListing(incoming())
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().sellerId == request.auth.uid && isNotSuspended()
+            && incoming().moderationStatus == existing().moderationStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'category', 'keywords', 'listingType',
+              'price', 'originalPrice', 'negotiable', 'condition', 'conditionReport',
+              'images', 'city', 'neighborhood', 'deliveryOptions', 'status',
+              'bundleItems', 'bundleSavings', 'rescueDismissed', 'updatedAt'
+            ])
+          ) ||
+          (
+            isNotSuspended()
+            && existing().status == 'active'
+            && incoming().status == 'reserved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            isNotSuspended()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'favoritesCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(listingId) && isSignedIn() && (existing().sellerId == request.auth.uid || isAdmin());
+    }
+
+    match /wantedRequests/{requestId} {
+      allow get: if isValidId(requestId);
+      allow list: if existing().status == 'open' || existing().status == 'fulfilled' || existing().status == 'closed';
+      allow create: if isValidId(requestId) && isVerifiedUser() && isNotSuspended()
+        && isValidWantedRequest(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) && isVerifiedUser() && isValidWantedRequest(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'keywords', 'maxBudget', 'preferredCondition', 'city', 'neighborhood', 'referenceImage', 'status', 'updatedAt'])) ||
+          (isNotSuspended() && incoming().diff(existing()).affectedKeys().hasOnly(['responseCount', 'updatedAt']))
+        );
+      allow delete: if isValidId(requestId) && isSignedIn() && (existing().buyerId == request.auth.uid || isAdmin());
+    }
+
+    match /wantedResponses/{responseId} {
+      allow get: if isValidId(responseId);
+      allow list: if existing().wantedId is string;
+      allow create: if isValidId(responseId) && isVerifiedUser() && isNotSuspended()
+        && isValidWantedResponse(incoming())
+        && incoming().sellerId == request.auth.uid
+        && exists(/databases/$(database)/documents/wantedRequests/$(incoming().wantedId))
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(responseId) && isSignedIn() && (existing().sellerId == request.auth.uid || existing().buyerId == request.auth.uid || isAdmin());
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && isSignedIn() && (resource == null || request.auth.uid in existing().participantIds || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in existing().participantIds || isAdmin());
+      allow create: if isValidId(conversationId) && isVerifiedUser() && isNotSuspended()
+        && isValidConversation(incoming())
+        && request.auth.uid in incoming().participantIds
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(conversationId) && isVerifiedUser() && isValidConversation(incoming())
+        && incoming().participantIds == existing().participantIds
+        && incoming().buyerId == existing().buyerId
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid in existing().participantIds && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAt', 'unreadFor', 'blockedBy', 'updatedAt']))
+        );
+      allow delete: if isValidId(conversationId) && isAdmin();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(conversationId) && isValidId(messageId) && isSignedIn()
+          && (request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds || isAdmin());
+        allow list: if isValidId(conversationId) && isSignedIn()
+          && (request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds || isAdmin());
+        allow create: if isValidId(conversationId) && isValidId(messageId) && isVerifiedUser() && isNotSuspended()
+          && isValidChatMessage(incoming())
+          && incoming().senderId == request.auth.uid
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds
+          && get(/databases/$(database)/documents/conversations/$(conversationId)).data.get('blockedBy', []).size() == 0
+          && incoming().createdAt == request.time;
+      }
+    }
+
+    match /favourites/{favId} {
+      allow get: if isValidId(favId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isValidId(favId) && isVerifiedUser()
+        && isValidFavourite(incoming())
+        && incoming().userId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(favId) && isVerifiedUser()
+        && isValidFavourite(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().listingId == existing().listingId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['notifyPriceDrop', 'listingPrice', 'listingTitle']);
+      allow delete: if isValidId(favId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    match /savedSearches/{searchId} {
+      allow get: if isValidId(searchId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isValidId(searchId) && isVerifiedUser()
+        && isValidSavedSearch(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(searchId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isValidId(notificationId) && isVerifiedUser()
+        && isValidNotification(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(notificationId) && isSignedIn()
+        && existing().userId == request.auth.uid
+        && isValidNotification(incoming())
+        && incoming().userId == existing().userId
+        && incoming().actorId == existing().actorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    match /offers/{offerId} {
+      allow get: if isValidId(offerId) && isSignedIn() && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(offerId) && isVerifiedUser() && isNotSuspended()
+        && isValidOffer(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().status == 'pending'
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(offerId) && isVerifiedUser() && isValidOffer(incoming())
+        && incoming().listingId == existing().listingId
+        && incoming().buyerId == existing().buyerId
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().sellerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().buyerId == request.auth.uid && incoming().status == 'withdrawn' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+    }
+
+    match /transactions/{transactionId} {
+      allow get: if isValidId(transactionId) && isSignedIn() && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(transactionId) && isVerifiedUser() && isNotSuspended()
+        && isValidTransaction(incoming())
+        && (incoming().buyerId == request.auth.uid || incoming().sellerId == request.auth.uid)
+        && incoming().status == 'pending_meet'
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(transactionId) && isVerifiedUser() && isValidTransaction(incoming())
+        && incoming().listingId == existing().listingId
+        && incoming().buyerId == existing().buyerId
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'completed' && existing().status != 'cancelled' && (
+              (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['buyerConfirmed', 'status', 'meetingLocation', 'meetingArea', 'meetingTime', 'updatedAt'])) ||
+              (existing().sellerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['sellerConfirmed', 'status', 'meetingLocation', 'meetingArea', 'meetingTime', 'updatedAt']))
+            )
+          ) ||
+          (
+            existing().status == 'completed' && (
+              (existing().buyerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['buyerReviewed', 'updatedAt'])) ||
+              (existing().sellerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['sellerReviewed', 'updatedAt']))
+            )
+          )
+        );
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if existing().revieweeId is string;
+      allow create: if isValidId(reviewId) && isVerifiedUser() && isNotSuspended()
+        && isValidReview(incoming())
+        && incoming().reviewerId == request.auth.uid
+        && reviewId == incoming().transactionId + '_' + request.auth.uid
+        && exists(/databases/$(database)/documents/transactions/$(incoming().transactionId))
+        && get(/databases/$(database)/documents/transactions/$(incoming().transactionId)).data.status == 'completed'
+        && (
+          get(/databases/$(database)/documents/transactions/$(incoming().transactionId)).data.buyerId == request.auth.uid ||
+          get(/databases/$(database)/documents/transactions/$(incoming().transactionId)).data.sellerId == request.auth.uid
+        )
+        && incoming().createdAt == request.time;
+    }
+
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(reportId) && isVerifiedUser()
+        && isValidReport(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId) && isAdmin()
+        && isValidReport(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    match /itemHistory/{historyId} {
+      allow get: if isValidId(historyId);
+      allow list: if existing().listingId is string;
+      allow create: if isValidId(historyId) && isVerifiedUser() && isNotSuspended()
+        && isValidItemHistory(incoming())
+        && incoming().actorId == request.auth.uid
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && incoming().createdAt == request.time;
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if existing().enabled == true || existing().enabled == false;
+      allow create, update: if isValidId(categoryId) && isAdmin() && isValidCategory(incoming());
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+  }
+}
