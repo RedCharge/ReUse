@@ -186,12 +186,15 @@ export const SellView: React.FC<SellViewProps> = ({
     setAiLoading(true);
     setAiError('');
     setAiMessage('');
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 32_000);
+
     try {
       const firstImg = images[0];
       let imageBase64 = '';
       let imageMimeType = '';
       if (firstImg && firstImg.startsWith('data:image/')) {
-        const match = firstImg.match(/^data:(image\/[a-zA-Z+]+);base64,/);
+        const match = firstImg.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
         if (match) {
           imageMimeType = match[1];
           imageBase64 = firstImg;
@@ -202,31 +205,42 @@ export const SellView: React.FC<SellViewProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          productName: title,
-          notes: aiNotes,
+          productName: title.trim(),
+          notes: aiNotes.trim(),
           imageBase64,
           imageMimeType,
         }),
+        signal: controller.signal,
       });
-      const data = await res.json();
+
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setAiError(data.error || 'AI assistant unavailable. Fill out fields manually.');
+        setAiError(
+          data.error ||
+            'AI listing assistant could not generate a draft right now. Please check your configuration or fill in the details manually.'
+        );
         return;
       }
 
       if (data.suggestedTitle) setTitle(data.suggestedTitle);
       if (data.suggestedDescription) setDescription(data.suggestedDescription);
       if (data.suggestedCategory) setCategory(data.suggestedCategory);
-      if (Array.isArray(data.keywords)) {
+      if (Array.isArray(data.keywords) && data.keywords.length > 0) {
         setKeywordsText(data.keywords.join(', '));
       }
       setAiMessage(
         data.disclaimer ||
-          'Draft generated. Please review all fields and report item condition honestly.'
+          'Draft generated. Please review all fields and report item condition honestly before publishing.'
       );
-    } catch {
-      setAiError('Could not connect to AI assistant. Continue manually below.');
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      setAiError(
+        isAbort
+          ? 'The AI request timed out. Please try again with a shorter note or smaller image, or complete the form manually.'
+          : 'Could not reach the AI assistant server. Please try again or fill out the listing manually.'
+      );
     } finally {
+      window.clearTimeout(timeoutId);
       setAiLoading(false);
     }
   };

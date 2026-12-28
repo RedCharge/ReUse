@@ -159,6 +159,8 @@ function ReUseApp() {
   const [safeMeetTarget, setSafeMeetTarget] = useState<{
     listing: Listing;
     conversationId?: string;
+    buyerId?: string;
+    buyerName?: string;
   } | null>(null);
   const [toast, setToast] = useState('');
 
@@ -406,7 +408,22 @@ function ReUseApp() {
       );
       return;
     }
-    setSafeMeetTarget({ listing, conversationId });
+    const conv = conversationId
+      ? conversations.find((c) => c.id === conversationId)
+      : undefined;
+    if (!conv && listing.sellerId === profile.uid) {
+      notifyToast(
+        'Open a buyer chat in Inbox to arrange Safe Meet for your own listing.'
+      );
+      return;
+    }
+    const buyerId = conv ? conv.buyerId : profile.uid;
+    const buyerName = conv ? conv.buyerName : profile.displayName;
+    if (buyerId === listing.sellerId) {
+      notifyToast('Buyer and seller must be different users for Safe Meet.');
+      return;
+    }
+    setSafeMeetTarget({ listing, conversationId, buyerId, buyerName });
   };
 
   const handlePublishListing = async (
@@ -981,19 +998,44 @@ function ReUseApp() {
           onClose={() => setSafeMeetTarget(null)}
           onConfirmSchedule={async (details) => {
             if (!profile) return;
-            const tx = await createSafeMeetTransaction({
-              listing: safeMeetTarget.listing,
-              buyerId: profile.uid,
-              buyerName: profile.displayName,
-              conversationId: safeMeetTarget.conversationId,
-              ...details,
-            });
-            notifyToast(
-              `Safe Meet scheduled! Handover code: ${tx.handoverCode}`
-            );
-            setSelectedListing(null);
-            setSubMode(null);
-            setActiveTab('profile');
+            try {
+              const tx = await createSafeMeetTransaction({
+                listing: safeMeetTarget.listing,
+                buyerId: safeMeetTarget.buyerId ?? profile.uid,
+                buyerName: safeMeetTarget.buyerName ?? profile.displayName,
+                actorId: profile.uid,
+                conversationId: safeMeetTarget.conversationId,
+                ...details,
+              });
+              if (safeMeetTarget.conversationId && !tx.reusedExisting) {
+                const conv = conversations.find(
+                  (c) => c.id === safeMeetTarget.conversationId
+                );
+                if (conv) {
+                  await sendChatMessage(conv, profile.uid, profile.displayName, {
+                    type: 'safe_meet',
+                    text: `Safe Meet scheduled at ${details.meetingLocation} (${details.meetingTime}). Shared handover code: ${tx.handoverCode}`,
+                    safeMeetLocation: details.meetingLocation,
+                    safeMeetTime: details.meetingTime,
+                  }).catch(() => {});
+                }
+              }
+              notifyToast(
+                tx.reusedExisting
+                  ? `Safe Meet already scheduled! Shared handover code: ${tx.handoverCode}`
+                  : `Safe Meet scheduled! Handover code: ${tx.handoverCode}`
+              );
+              void loadMarketplaceData(profile.uid);
+              setSelectedListing(null);
+              setSubMode(null);
+              setActiveTab('profile');
+            } catch (err) {
+              notifyToast(
+                err instanceof Error
+                  ? err.message
+                  : 'Unable to schedule Safe Meet right now.'
+              );
+            }
           }}
         />
       )}

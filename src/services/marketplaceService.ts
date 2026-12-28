@@ -10,6 +10,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -1203,17 +1204,81 @@ function generateHandoverCode(): string {
   return out;
 }
 
+function mapTransactionDoc(id: string, data: Record<string, unknown>): Transaction {
+  return {
+    id,
+    listingId: String(data.listingId ?? ''),
+    listingTitle: String(data.listingTitle ?? ''),
+    listingImage: String(data.listingImage ?? ''),
+    listingType: data.listingType as Transaction['listingType'],
+    price: Number(data.price ?? 0),
+    buyerId: String(data.buyerId ?? ''),
+    buyerName: String(data.buyerName ?? ''),
+    sellerId: String(data.sellerId ?? ''),
+    sellerName: String(data.sellerName ?? ''),
+    conversationId:
+      typeof data.conversationId === 'string' ? data.conversationId : undefined,
+    meetingLocation: String(data.meetingLocation ?? ''),
+    meetingArea: String(data.meetingArea ?? ''),
+    meetingTime: String(data.meetingTime ?? ''),
+    handoverCode: String(data.handoverCode ?? ''),
+    buyerConfirmed: Boolean(data.buyerConfirmed),
+    sellerConfirmed: Boolean(data.sellerConfirmed),
+    status: data.status as Transaction['status'],
+    buyerReviewed: Boolean(data.buyerReviewed),
+    sellerReviewed: Boolean(data.sellerReviewed),
+    createdAtMs: toMs(data.createdAt),
+    updatedAtMs: toMs(data.updatedAt),
+  };
+}
+
 export async function createSafeMeetTransaction(params: {
   listing: Listing;
   buyerId: string;
   buyerName: string;
+  actorId?: string;
   conversationId?: string;
   meetingLocation: string;
   meetingArea: string;
   meetingTime: string;
-}): Promise<Transaction> {
-  const handoverCode = generateHandoverCode();
+}): Promise<Transaction & { reusedExisting?: boolean }> {
+  const actorId = params.actorId || params.buyerId;
+  if (params.buyerId === params.listing.sellerId) {
+    throw new Error('Buyer and seller must be different users to arrange a Safe Meet.');
+  }
+
   try {
+    // Query using the participant field matching the authenticated actor so Firestore rules allow list
+    const existingQuery =
+      actorId === params.listing.sellerId
+        ? query(
+            collection(db, 'transactions'),
+            where('sellerId', '==', params.listing.sellerId),
+            limit(40)
+          )
+        : query(
+            collection(db, 'transactions'),
+            where('buyerId', '==', params.buyerId),
+            limit(40)
+          );
+    const existingSnap = await getDocs(existingQuery);
+    const existingPending = existingSnap.docs.find((d) => {
+      const data = d.data();
+      return (
+        data.listingId === params.listing.id &&
+        data.buyerId === params.buyerId &&
+        data.sellerId === params.listing.sellerId &&
+        data.status === 'pending_meet'
+      );
+    });
+    if (existingPending) {
+      return {
+        ...mapTransactionDoc(existingPending.id, existingPending.data()),
+        reusedExisting: true,
+      };
+    }
+
+    const handoverCode = generateHandoverCode();
     const docRef = await addDoc(collection(db, 'transactions'), {
       listingId: params.listing.id,
       listingTitle: params.listing.title.slice(0, 120),
@@ -1246,9 +1311,11 @@ export async function createSafeMeetTransaction(params: {
       }).catch(() => {});
     }
 
+    const notifyTargetId =
+      actorId === params.listing.sellerId ? params.buyerId : params.listing.sellerId;
     await createNotification({
-      userId: params.listing.sellerId,
-      actorId: params.buyerId,
+      userId: notifyTargetId,
+      actorId,
       type: 'meeting_reminder',
       title:
         params.listing.listingType === 'free'
@@ -1282,6 +1349,7 @@ export async function createSafeMeetTransaction(params: {
       sellerReviewed: false,
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),
+      reusedExisting: false,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, 'transactions');
@@ -1296,31 +1364,7 @@ export async function fetchUserTransactions(userId: string): Promise<Transaction
     ]);
     const map = new Map<string, Transaction>();
     [...qBuy.docs, ...qSell.docs].forEach((d) => {
-      const data = d.data();
-      map.set(d.id, {
-        id: d.id,
-        listingId: data.listingId,
-        listingTitle: data.listingTitle,
-        listingImage: data.listingImage || '',
-        listingType: data.listingType,
-        price: Number(data.price ?? 0),
-        buyerId: data.buyerId,
-        buyerName: data.buyerName,
-        sellerId: data.sellerId,
-        sellerName: data.sellerName,
-        conversationId: data.conversationId,
-        meetingLocation: data.meetingLocation,
-        meetingArea: data.meetingArea,
-        meetingTime: data.meetingTime,
-        handoverCode: data.handoverCode,
-        buyerConfirmed: Boolean(data.buyerConfirmed),
-        sellerConfirmed: Boolean(data.sellerConfirmed),
-        status: data.status,
-        buyerReviewed: Boolean(data.buyerReviewed),
-        sellerReviewed: Boolean(data.sellerReviewed),
-        createdAtMs: toMs(data.createdAt),
-        updatedAtMs: toMs(data.updatedAt),
-      });
+      map.set(d.id, mapTransactionDoc(d.id, d.data()));
     });
     return Array.from(map.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
   } catch (error) {
@@ -1328,61 +1372,138 @@ export async function fetchUserTransactions(userId: string): Promise<Transaction
   }
 }
 
+export function subscribeUserTransactions(
+  userId: string,
+  onData: (items: Transaction[]) => void
+): Unsubscribe {
+  let buyItems: Transaction[] = [];
+  let sellItems: Transaction[] = [];
+
+  const emitMerged = () => {
+    const map = new Map<string, Transaction>();
+    buyItems.forEach((tx) => map.set(tx.id, tx));
+    sellItems.forEach((tx) => map.set(tx.id, tx));
+    onData(Array.from(map.values()).sort((a, b) => b.createdAtMs - a.createdAtMs));
+  };
+
+  const unsubBuy = onSnapshot(
+    query(collection(db, 'transactions'), where('buyerId', '==', userId), limit(40)),
+    (snap) => {
+      buyItems = snap.docs.map((d) => mapTransactionDoc(d.id, d.data()));
+      emitMerged();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'transactions')
+  );
+
+  const unsubSell = onSnapshot(
+    query(collection(db, 'transactions'), where('sellerId', '==', userId), limit(40)),
+    (snap) => {
+      sellItems = snap.docs.map((d) => mapTransactionDoc(d.id, d.data()));
+      emitMerged();
+    },
+    (err) => handleFirestoreError(err, OperationType.LIST, 'transactions')
+  );
+
+  return () => {
+    unsubBuy();
+    unsubSell();
+  };
+}
+
 export async function confirmHandover(
   tx: Transaction,
   actorId: string
 ): Promise<Transaction> {
-  const isBuyer = tx.buyerId === actorId;
-  const nextBuyerConfirmed = isBuyer ? true : tx.buyerConfirmed;
-  const nextSellerConfirmed = !isBuyer ? true : tx.sellerConfirmed;
-  const bothConfirmed = nextBuyerConfirmed && nextSellerConfirmed;
-  const nextStatus = bothConfirmed ? 'completed' : 'pending_meet';
+  const txRef = doc(db, 'transactions', tx.id);
 
   try {
-    await updateDoc(doc(db, 'transactions', tx.id), {
-      ...(isBuyer ? { buyerConfirmed: true } : { sellerConfirmed: true }),
-      status: nextStatus,
-      updatedAt: serverTimestamp(),
+    const result = await runTransaction(db, async (transaction) => {
+      const snap = await transaction.get(txRef);
+      if (!snap.exists()) {
+        throw new Error('Transaction no longer exists.');
+      }
+
+      const latest = mapTransactionDoc(snap.id, snap.data());
+      if (latest.status === 'completed' || latest.status === 'cancelled') {
+        return { updated: latest, justCompleted: false, isBuyer: latest.buyerId === actorId };
+      }
+
+      const isBuyer = latest.buyerId === actorId;
+      const isSeller = latest.sellerId === actorId;
+      if (!isBuyer && !isSeller) {
+        throw new Error('Only the buyer or seller can confirm this handover.');
+      }
+
+      const updates: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+
+      // Update one role flag per write to match firestore.rules affectedKeys checks
+      let nextBuyerConfirmed = latest.buyerConfirmed;
+      let nextSellerConfirmed = latest.sellerConfirmed;
+      if (isBuyer && !latest.buyerConfirmed) {
+        updates.buyerConfirmed = true;
+        nextBuyerConfirmed = true;
+      } else if (isSeller && !latest.sellerConfirmed) {
+        updates.sellerConfirmed = true;
+        nextSellerConfirmed = true;
+      }
+
+      const bothConfirmed = nextBuyerConfirmed && nextSellerConfirmed;
+      const nextStatus: Transaction['status'] = bothConfirmed ? 'completed' : 'pending_meet';
+      updates.status = nextStatus;
+
+      transaction.update(txRef, updates);
+
+      return {
+        updated: {
+          ...latest,
+          buyerConfirmed: nextBuyerConfirmed,
+          sellerConfirmed: nextSellerConfirmed,
+          status: nextStatus,
+          updatedAtMs: Date.now(),
+        },
+        justCompleted: bothConfirmed,
+        isBuyer,
+      };
     });
 
-    if (bothConfirmed) {
-      // Update listing status to sold or collected if owned by seller and exists in Firestore
-      const finalListingStatus = tx.listingType === 'free' ? 'collected' : 'sold';
-      await updateDoc(doc(db, 'listings', tx.listingId), {
+    const { updated, justCompleted, isBuyer } = result;
+
+    if (justCompleted) {
+      // Update listing status to sold or collected if caller has permission (seller/admin)
+      const finalListingStatus = updated.listingType === 'free' ? 'collected' : 'sold';
+      await updateDoc(doc(db, 'listings', updated.listingId), {
         status: finalListingStatus,
         updatedAt: serverTimestamp(),
       }).catch(() => {});
 
       await addDoc(collection(db, 'itemHistory'), {
-        listingId: tx.listingId,
+        listingId: updated.listingId,
         actorId,
         eventType: 'ownership_transfer',
         summary:
-          tx.listingType === 'free'
+          updated.listingType === 'free'
             ? 'Collected by new owner via ReUse Drop'
             : 'Ownership transferred through ReUse Safe Meet',
         createdAt: serverTimestamp(),
       }).catch(() => {});
 
-      const otherParty = isBuyer ? tx.sellerId : tx.buyerId;
-      await createNotification({
-        userId: otherParty,
-        actorId,
-        type: 'exchange_confirmed',
-        title: `Exchange completed: ${tx.listingTitle}`,
-        body: 'Both parties confirmed the handover. You can now leave a review.',
-        linkType: 'transaction',
-        linkId: tx.id,
-      }).catch(() => {});
+      const otherParty = isBuyer ? updated.sellerId : updated.buyerId;
+      if (otherParty && otherParty !== actorId) {
+        await createNotification({
+          userId: otherParty,
+          actorId,
+          type: 'exchange_confirmed',
+          title: `Exchange completed: ${updated.listingTitle}`,
+          body: 'Both parties confirmed the handover. You can now leave a review.',
+          linkType: 'transaction',
+          linkId: updated.id,
+        }).catch(() => {});
+      }
     }
 
-    return {
-      ...tx,
-      buyerConfirmed: nextBuyerConfirmed,
-      sellerConfirmed: nextSellerConfirmed,
-      status: nextStatus,
-      updatedAtMs: Date.now(),
-    };
+    return updated;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `transactions/${tx.id}`);
   }

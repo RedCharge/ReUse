@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   BookmarkCheck,
   Columns2,
   LayoutGrid,
   List,
+  Loader2,
   Search,
   SlidersHorizontal,
   X,
@@ -55,6 +56,83 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [viewLayout, setViewLayout] = useState<'masonry' | 'grid' | 'list'>('masonry');
+  const [aiSearching, setAiSearching] = useState(false);
+  const [aiSearchNote, setAiSearchNote] = useState('');
+  const searchCacheRef = useRef<Map<string, Partial<ExploreFilters>>>(new Map());
+
+  const handleSmartSearch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const raw = filters.query.trim();
+    if (!raw || raw.split(/\s+/).length < 2) {
+      // Short single-word searches run instantaneously with local filtering (zero API cost)
+      setAiSearchNote('');
+      return;
+    }
+
+    const cacheKey = raw.toLowerCase();
+    const cached = searchCacheRef.current.get(cacheKey);
+    if (cached) {
+      onChangeFilters({ ...filters, ...cached });
+      setAiSearchNote(`Smart filters applied for "${raw}".`);
+      return;
+    }
+
+    setAiSearching(true);
+    setAiSearchNote('');
+    try {
+      const res = await fetch('/api/ai/natural-search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: raw }),
+      });
+      if (!res.ok) {
+        setAiSearchNote('Showing standard keyword results.');
+        return;
+      }
+      const data = (await res.json()) as {
+        query?: string;
+        category?: string;
+        maxPrice?: number | null;
+        condition?: string;
+        listingType?: ExploreFilters['listingType'];
+        city?: string;
+        fallback?: boolean;
+      };
+      if (data.fallback) {
+        setAiSearchNote('Showing standard keyword results.');
+        return;
+      }
+
+      const patch: Partial<ExploreFilters> = {
+        query: typeof data.query === 'string' ? data.query : raw,
+        category: data.category || 'All',
+        condition: data.condition || 'All',
+        listingType: data.listingType || 'all',
+        maxPrice: typeof data.maxPrice === 'number' ? data.maxPrice : '',
+        city: data.city && data.city !== 'All' ? data.city : 'All',
+      };
+      searchCacheRef.current.set(cacheKey, patch);
+      onChangeFilters({ ...filters, ...patch });
+
+      const summaryParts = [
+        patch.category !== 'All' ? patch.category : null,
+        patch.listingType === 'free' ? 'Free items' : null,
+        patch.maxPrice !== '' ? `max ${patch.maxPrice}` : null,
+        patch.condition !== 'All' ? patch.condition : null,
+        patch.city !== 'All' ? patch.city : null,
+      ].filter(Boolean);
+
+      setAiSearchNote(
+        summaryParts.length > 0
+          ? `Smart filters applied: ${summaryParts.join(' · ')}`
+          : `Smart search matched keywords for "${patch.query}".`
+      );
+    } catch {
+      setAiSearchNote('Showing standard keyword results.');
+    } finally {
+      setAiSearching(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = filters.query.trim().toLowerCase();
@@ -169,19 +247,31 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 lg:w-[440px]">
-          <div className="relative flex-1 min-w-0">
-            <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 sm:left-4 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={filters.query}
-              onChange={(e) =>
-                onChangeFilters({ ...filters, query: e.target.value })
-              }
-              placeholder="Search listings, categories, or cities..."
-              className="w-full bg-white border border-[#ECEEF2] rounded-full pl-10 sm:pl-11 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6320]"
-            />
-          </div>
+        <div className="flex flex-col gap-1.5 lg:w-[460px]">
+          <div className="flex items-center gap-2">
+            <form onSubmit={handleSmartSearch} className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 sm:left-4 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={filters.query}
+                onChange={(e) => {
+                  onChangeFilters({ ...filters, query: e.target.value });
+                  if (!e.target.value.trim()) setAiSearchNote('');
+                }}
+                placeholder='Search or try "desk under 200"...'
+                className="w-full bg-white border border-[#ECEEF2] rounded-full pl-10 sm:pl-11 pr-20 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6320]"
+              />
+              <button
+                type="submit"
+                disabled={aiSearching || !filters.query.trim()}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 px-3 rounded-full bg-[#1C1D20] text-white text-[11px] font-semibold hover:bg-[#FF6320] transition-colors disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                {aiSearching ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : null}
+                <span>{aiSearching ? 'Parsing' : 'Go'}</span>
+              </button>
+            </form>
           <button
             type="button"
             onClick={() => setFilterSheetOpen(true)}
@@ -214,7 +304,23 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 <span className="hidden sm:inline">Save</span>
               </>
             )}
-          </button>
+            </button>
+          </div>
+          {aiSearchNote && (
+            <div className="flex items-center justify-between gap-2 px-3 text-[11px] text-[#6B7280]">
+              <span className="truncate">{aiSearchNote}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAiSearchNote('');
+                  resetAll();
+                }}
+                className="text-[#FF6320] font-semibold shrink-0 hover:underline"
+              >
+                Clear
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

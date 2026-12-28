@@ -31,9 +31,9 @@ import { CITIES } from '../constants/marketplace';
 import {
   confirmHandover,
   fetchReviewsForUser,
-  fetchUserTransactions,
   seedCommunityDemoListings,
   submitReview,
+  subscribeUserTransactions,
   updatePrivateSettings,
   updateUserProfile,
 } from '../services/marketplaceService';
@@ -163,10 +163,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setNeighborhood(profile.neighborhood ?? '');
     setBio(profile.bio ?? '');
     setRescueDelayDays(privateInfo?.rescueDelayDays ?? 7);
-
-    fetchUserTransactions(profile.uid).then(setTransactions).catch(() => {});
-    fetchReviewsForUser(profile.uid).then(setReviews).catch(() => {});
   }, [profile?.uid, privateInfo?.rescueDelayDays]);
+
+  useEffect(() => {
+    if (!profile?.uid) {
+      setTransactions([]);
+      setReviews([]);
+      return;
+    }
+    const unsubTx = subscribeUserTransactions(profile.uid, setTransactions);
+    fetchReviewsForUser(profile.uid).then(setReviews).catch(() => {});
+    return () => {
+      unsubTx();
+    };
+  }, [profile?.uid]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -529,8 +539,36 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           ) : (
             transactions.map((tx) => {
               const isBuyer = tx.buyerId === profile.uid;
+              const isSeller = tx.sellerId === profile.uid;
+              const isSelfLegacy = tx.buyerId === tx.sellerId;
               const iConfirmed = isBuyer ? tx.buyerConfirmed : tx.sellerConfirmed;
+              const otherConfirmed = isBuyer ? tx.sellerConfirmed : tx.buyerConfirmed;
               const iReviewed = isBuyer ? tx.buyerReviewed : tx.sellerReviewed;
+              const bothConfirmed = tx.buyerConfirmed && tx.sellerConfirmed;
+              const isCompleted = tx.status === 'completed' || bothConfirmed;
+              const canFinalizeStuck = tx.status === 'pending_meet' && bothConfirmed;
+              const canConfirmNow =
+                tx.status === 'pending_meet' &&
+                ((isBuyer && !tx.buyerConfirmed) || (isSeller && !tx.sellerConfirmed));
+
+              const handleConfirmClick = async () => {
+                try {
+                  const updated = await confirmHandover(tx, profile.uid);
+                  setTransactions((prev) =>
+                    prev.map((item) => (item.id === updated.id ? updated : item))
+                  );
+                  if (updated.status === 'completed') {
+                    onRefreshData();
+                  }
+                  showToast(
+                    updated.status === 'completed'
+                      ? 'Exchange completed! Listing status updated.'
+                      : 'Handover confirmed!'
+                  );
+                } catch {
+                  showToast('Could not confirm handover right now. Please try again.');
+                }
+              };
 
               return (
                 <div
@@ -548,6 +586,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           : `Buyer: ${tx.buyerName || 'Neighbor'}`}{' '}
                         · {tx.meetingLocation} ({tx.meetingTime})
                       </p>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-[11px] font-medium">
+                        <span
+                          className={
+                            tx.buyerConfirmed ? 'text-emerald-700' : 'text-[#6B7280]'
+                          }
+                        >
+                          {tx.buyerConfirmed ? 'Buyer confirmed' : 'Waiting for buyer'}
+                        </span>
+                        <span
+                          className={
+                            tx.sellerConfirmed ? 'text-emerald-700' : 'text-[#6B7280]'
+                          }
+                        >
+                          {tx.sellerConfirmed ? 'Seller confirmed' : 'Waiting for seller'}
+                        </span>
+                      </div>
                     </div>
                     <div className="text-right">
                       <span className="text-xs text-[#6B7280] block">
@@ -562,15 +616,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#F1F3F4]">
                     <div className="text-xs text-[#6B7280] flex items-center gap-2">
                       <CheckCircle2
-                        className={`w-4 h-4 ${
-                          tx.status === 'completed'
-                            ? 'text-emerald-600'
-                            : 'text-[#6B7280]'
+                        className={`w-4 h-4 shrink-0 ${
+                          isCompleted ? 'text-emerald-600' : 'text-[#6B7280]'
                         }`}
                       />
                       <span>
-                        {tx.status === 'completed'
+                        {isCompleted
                           ? 'Exchange confirmed by both parties'
+                          : canConfirmNow && otherConfirmed
+                          ? 'The other party confirmed — confirm to complete'
+                          : isSelfLegacy
+                          ? 'Older test entry — tap Confirm Handover to finish'
                           : iConfirmed
                           ? 'You confirmed — waiting for the other party'
                           : 'Pending handover confirmation'}
@@ -578,24 +634,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {tx.status === 'pending_meet' && !iConfirmed && (
+                      {(canConfirmNow || canFinalizeStuck) && (
                         <button
                           type="button"
-                          onClick={async () => {
-                            const updated = await confirmHandover(tx, profile.uid);
-                            setTransactions((prev) =>
-                              prev.map((item) =>
-                                item.id === updated.id ? updated : item
-                              )
-                            );
-                            showToast('Handover confirmed!');
-                          }}
+                          onClick={handleConfirmClick}
                           className="px-4 py-2 rounded-full bg-[#FF6320] text-white text-xs font-bold"
                         >
-                          Confirm Handover
+                          {canFinalizeStuck ? 'Complete Exchange' : 'Confirm Handover'}
                         </button>
                       )}
-                      {tx.status === 'completed' && !iReviewed && (
+                      {tx.status === 'completed' && !iReviewed && !isSelfLegacy && (
                         <button
                           type="button"
                           onClick={() => setReviewingTx(tx)}
