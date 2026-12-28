@@ -1,0 +1,16 @@
+{
+  "name": "ReUse",
+  "short_name": "ReUse",
+  "description": "Give Every Item Another Life. Local community & campus marketplace for NUIST.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FF6320",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
+}
